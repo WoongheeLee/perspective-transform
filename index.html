@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Perspective Transform Tool</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <div class="container">
+        <h1>Perspective Transform Tool</h1>
+
+        <div class="upload-section">
+            <label for="fileInput" class="upload-btn">이미지 업로드</label>
+            <input type="file" id="fileInput" accept="image/*">
+            <button id="autoDetectBtn" class="auto-detect-btn" disabled>자동 감지</button>
+        </div>
+
+        <div class="canvas-container">
+            <div class="canvas-wrapper">
+                <h3>원본 이미지</h3>
+                <canvas id="sourceCanvas"></canvas>
+            </div>
+            <div class="canvas-wrapper">
+                <h3>변환 결과</h3>
+                <canvas id="resultCanvas"></canvas>
+            </div>
+        </div>
+
+        <div class="controls">
+            <button id="downloadBtn" class="download-btn" disabled>결과 다운로드</button>
+            <button id="resetBtn" class="reset-btn">초기화</button>
+        </div>
+
+        <div class="instructions">
+            <strong>사용 방법:</strong><br>
+            1. 이미지를 업로드하면 자동으로 문서 경계를 인식합니다.<br>
+            2. 필요시 파란색 원을 드래그하여 수동으로 조정하거나 '자동 감지' 버튼을 다시 클릭하세요.<br>
+            3. 변환된 결과가 오른쪽에 실시간으로 표시됩니다.<br>
+            4. '결과 다운로드' 버튼을 클릭하여 원본 해상도로 변환된 이미지를 저장하세요.
+        </div>
+    </div>
+
+    <script async src="https://docs.opencv.org/4.5.2/opencv.js" type="text/javascript"></script>
+    <script src="script.js"></script>
+</body>
+</html>
