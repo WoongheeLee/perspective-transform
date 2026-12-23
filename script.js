@@ -188,6 +188,7 @@ function paint() {
     drawEditor();
     const preview = $('compare').checked || (!lines.length && !others.length)
         ? new ImageData(flat.data.slice(),flat.width,flat.height) : perspective(source,horizontalLines(),'original',verticalLines());
+    if ($('scan').checked) Dewarp.scan(preview);
     right.width = preview.width;
     right.height = preview.height;
     result.putImageData(preview,0,0);
@@ -407,7 +408,7 @@ $('rotateBtn').onclick = () => {
     corners.unshift(corners.pop());
     rebuild();
 };
-$('compare').onchange = paint;
+$('compare').onchange = $('scan').onchange = paint;
 right.onclick = () => document.fullscreenElement ? document.exitFullscreen() : right.requestFullscreen?.();
 window.addEventListener('resize', () => { if (flat) drawEditor(); });
 window.addEventListener('keydown', e => {
@@ -426,7 +427,7 @@ $('resetBtn').onclick = () => {
     $('drop').hidden = false;
     $('editor').hidden = true;
     $('resetBtn').disabled = true;
-    $('compare').checked = false;
+    $('compare').checked = $('scan').checked = false;
     $('name').textContent = '';
     sourceName = '';
 };
@@ -462,6 +463,7 @@ $('downloadBtn').onclick = async () => {
         if (seq !== revision) return;
         const original = readPhoto(Infinity);
         const pixels = perspective(original,horizontalLines(),format,verticalLines());
+        if ($('scan').checked) Dewarp.scan(pixels);
         const c = document.createElement('canvas');
         c.width = a4 ? (format==='portrait'?2480:3508) : pixels.width;
         c.height = a4 ? (format==='portrait'?3508:2480) : pixels.height;

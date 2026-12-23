@@ -347,7 +347,38 @@ const Dewarp = (() => {
         return dst;
     }
 
-    return {paperCorners, detect, pathY, guide, valid, columnMap, render};
+    // 격자별 밝은 종이의 명도를 추정한다. 이진화하지 않아 옅은 필기와 가는 선도 남는다.
+    function scan({data, width: w, height: h}) {
+        const step = Math.max(5, Math.round(w / 100)), radius = step * 2;
+        const cols = Math.ceil(w / step) + 1, rows = Math.ceil(h / step) + 1;
+        const background = new Float32Array(cols * rows), hist = new Uint32Array(256);
+        const gray = new Uint8Array(w*h);
+        for (let i = 0; i < w*h; i++) gray[i] = (77*data[4*i] + 150*data[4*i+1] + 29*data[4*i+2]) >> 8;
+        for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
+            hist.fill(0);
+            let count = 0;
+            for (let v = Math.max(0,y*step-radius); v < Math.min(h,y*step+radius); v+=2) {
+                for (let u = Math.max(0,x*step-radius); u < Math.min(w,x*step+radius); u+=2) {
+                    hist[gray[v*w+u]]++;
+                    count++;
+                }
+            }
+            let threshold = .78 * count, val = 0;
+            while (val < 255 && (threshold -= hist[val]) > 0) val++;
+            background[y*cols+x] = Math.max(42, val);
+        }
+        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+            const j = Math.floor(y/step)*cols + Math.floor(x/step);
+            const u = (x%step)/step, v = (y%step)/step;
+            const white = (background[j]*(1-u) + background[j+1]*u)*(1-v)
+                + (background[j+cols]*(1-u) + background[j+cols+1]*u)*v;
+            const i = y*w+x;
+            const value = 255 - 255 * Math.max(0, .965 - gray[i]/white) * 1.65;
+            data[4*i] = data[4*i+1] = data[4*i+2] = value;
+        }
+    }
+
+    return {paperCorners, detect, pathY, guide, valid, columnMap, render, scan};
 })();
 
 if (typeof module !== 'undefined') module.exports = Dewarp;

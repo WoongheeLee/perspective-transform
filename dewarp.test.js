@@ -80,6 +80,13 @@ test('identity preserves every pixel at the right and bottom edges too', () => {
     assert.deepEqual(dst.data,src.data);
 });
 
+test('scan flattens gray paper without washing out dark writing', () => {
+    const im=sheet(128,128,(x,y)=> (x===42&&y>16&&y<109) ? 20 : 139+x*.44);
+    D.scan(im);
+    assert.ok(im.data[(60*128+42)*4]<30);
+    assert.ok(im.data[(66*128+30)*4]>248);
+});
+
 test('automatic vertical guide straightens a curved table border', () => {
     const src = sheet(w,h,(x,y) => Math.abs(x-213-15*Math.sin(Math.PI*y/h))<1.4 ? 16 : 238);
     const cols = D.detect(src,true);
