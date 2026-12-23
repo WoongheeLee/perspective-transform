@@ -348,7 +348,7 @@ const Dewarp = (() => {
     }
 
     // 격자별 밝은 종이의 명도를 추정한다. 이진화하지 않아 옅은 필기와 가는 선도 남는다.
-    function scan({data, width: w, height: h}) {
+    function scan({data, width: w, height: h}, masked = false) {
         const step = Math.max(5, Math.round(w / 100)), radius = step * 2;
         const cols = Math.ceil(w / step) + 1, rows = Math.ceil(h / step) + 1;
         const background = new Float32Array(cols * rows), hist = new Uint32Array(256);
@@ -359,11 +359,13 @@ const Dewarp = (() => {
             let count = 0;
             for (let v = Math.max(0,y*step-radius); v < Math.min(h,y*step+radius); v+=2) {
                 for (let u = Math.max(0,x*step-radius); u < Math.min(w,x*step+radius); u+=2) {
+                    // 윤곽 밖을 흰색으로 채운 픽셀은 종이의 밝기 추정에서 제외한다.
+                    if (masked && gray[v*w+u] === 255) continue;
                     hist[gray[v*w+u]]++;
                     count++;
                 }
             }
-            let threshold = .78 * count, val = 0;
+            let threshold = .78 * count, val = count ? 0 : 255;
             while (val < 255 && (threshold -= hist[val]) > 0) val++;
             background[y*cols+x] = Math.max(42, val);
         }
