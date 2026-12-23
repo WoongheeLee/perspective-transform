@@ -1,189 +1,467 @@
-const fileInput = document.getElementById('fileInput');
-const sourceCanvas = document.getElementById('sourceCanvas');
-const resultCanvas = document.getElementById('resultCanvas');
-const downloadBtn = document.getElementById('downloadBtn');
-const resetBtn = document.getElementById('resetBtn');
-const autoDetectBtn = document.getElementById('autoDetectBtn');
-const sourceCtx = sourceCanvas.getContext('2d');
-const resultCtx = resultCanvas.getContext('2d');
+'use strict';
 
-let image = null;
-let points = [];
-let draggingPoint = null;
-let scale = 1; // 화면 표시용 스케일
-let cvReady = false; // OpenCV.js 로딩 상태
-const pointRadius = 8;
+const $ = id => document.getElementById(id);
+const left = $('sourceCanvas'), right = $('resultCanvas');
+const ctx = left.getContext('2d'), result = right.getContext('2d');
+const maxSize = 1400;
+const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+const distance = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
+let photo, source, flat, corners = [], lines = [], historyStack = [];
+let selected = -1, editing = true, draft = null, drag = null, turn = 0, revision = 0;
+let sourceName = '';
+// lines는 선택한 축의 선 목록이다. 세로선은 편집 좌표도 x와 y를 바꿔 쓴다.
+let vertical = false, others = [];
+const horizontalLines = () => vertical ? others : lines;
+const verticalLines = () => vertical ? lines : others;
+const asPoint = p => editing && vertical ? {x:p.y, y:p.x} : p;
+const axisWidth = () => vertical ? flat.height : flat.width;
 
-// OpenCV.js 로딩 완료 콜백
-window.onOpenCvReady = function() {
-    cvReady = true;
-    console.log('OpenCV.js is ready');
+function message(text = '', warn = false) {
+    $('status').textContent = text;
+    $('status').classList.toggle('warn', warn);
 }
 
-// 이미지 업로드
-fileInput.addEventListener('change', (e) => {
-    const file = e.target.files[0];
-    if (file) {
-        const reader = new FileReader();
-        reader.onload = (event) => {
-            image = new Image();
-            image.onload = () => {
-                initializeCanvas();
-                downloadBtn.disabled = false;
-                autoDetectBtn.disabled = !cvReady;
-            };
-            image.src = event.target.result;
-        };
-        reader.readAsDataURL(file);
-    }
-});
-
-// 캔버스 초기화
-function initializeCanvas() {
-    const maxWidth = 600;
-    scale = Math.min(1, maxWidth / image.width); // 전역 변수에 저장
-    sourceCanvas.width = image.width * scale;
-    sourceCanvas.height = image.height * scale;
-
-    const padding = 20;
-    points = [
-        { x: padding, y: padding },
-        { x: sourceCanvas.width - padding, y: padding },
-        { x: sourceCanvas.width - padding, y: sourceCanvas.height - padding },
-        { x: padding, y: sourceCanvas.height - padding }
-    ];
-
-    drawSourceCanvas();
-    performTransform();
-
-    // 자동 감지 실행
-    if (cvReady) {
-        performAutoDetect();
-    }
+function sizeOfCanvas(w, h, max) {
+    const scale = Math.min(1, max / Math.max(w, h));
+    return [Math.max(2, Math.round(w * scale)), Math.max(2, Math.round(h * scale))];
 }
 
-// 원본 캔버스 그리기
-function drawSourceCanvas() {
-    sourceCtx.clearRect(0, 0, sourceCanvas.width, sourceCanvas.height);
-    sourceCtx.drawImage(image, 0, 0, sourceCanvas.width, sourceCanvas.height);
+function readPhoto(max) {
+    const w = photo.naturalWidth, h = photo.naturalHeight;
+    const [u,v] = sizeOfCanvas(w,h,max);
+    const canvas = document.createElement('canvas');
+    canvas.width = turn % 2 ? v : u;
+    canvas.height = turn % 2 ? u : v;
+    const c = canvas.getContext('2d');
+    c.translate(canvas.width/2, canvas.height/2);
+    c.rotate(turn * Math.PI / 2);
+    c.drawImage(photo, -u/2, -v/2, u, v);
+    const pixels = c.getImageData(0, 0, canvas.width, canvas.height);
+    canvas.width = canvas.height = 1;
+    return pixels;
+}
 
-    sourceCtx.strokeStyle = '#00ff00';
-    sourceCtx.lineWidth = 2;
-    sourceCtx.beginPath();
-    sourceCtx.moveTo(points[0].x, points[0].y);
-    for (let i = 1; i < points.length; i++) {
-        sourceCtx.lineTo(points[i].x, points[i].y);
-    }
-    sourceCtx.closePath();
-    sourceCtx.stroke();
+function rectangle(w,h) {
+    return [{x:0,y:0}, {x:w-1,y:0}, {x:w-1,y:h-1}, {x:0,y:h-1}];
+}
 
-    points.forEach((point, index) => {
-        sourceCtx.fillStyle = '#0066ff';
-        sourceCtx.beginPath();
-        sourceCtx.arc(point.x, point.y, pointRadius, 0, Math.PI * 2);
-        sourceCtx.fill();
-
-        sourceCtx.fillStyle = 'white';
-        sourceCtx.font = 'bold 12px Arial';
-        sourceCtx.textAlign = 'center';
-        sourceCtx.textBaseline = 'middle';
-        sourceCtx.fillText((index + 1).toString(), point.x, point.y);
+function convex(quad) {
+    return quad.every((a,i) => {
+        const b = quad[(i+1)%4], c = quad[(i+2)%4];
+        return (b.x-a.x)*(c.y-b.y) - (b.y-a.y)*(c.x-b.x) > 4;
     });
 }
 
-// 마우스 이벤트
-sourceCanvas.addEventListener('mousedown', (e) => {
-    const rect = sourceCanvas.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-
-    for (let i = 0; i < points.length; i++) {
-        const dx = x - points[i].x;
-        const dy = y - points[i].y;
-        if (Math.sqrt(dx * dx + dy * dy) <= pointRadius) {
-            draggingPoint = i;
-            break;
+function findCorners() {
+    const {width:w, height:h} = source;
+    const full = rectangle(w,h);
+    function usable(points) {
+        const area = points.reduce((sum,a,i) => {
+            const b = points[(i+1)%4];
+            return sum + a.x*b.y - b.x*a.y;
+        }, 0) / 2;
+        return convex(points) && area > w*h*.38;
+    }
+    const edges = Dewarp.paperCorners(source);
+    if (edges && usable(edges)) return edges;
+    if (!window.cv?.Mat || !window.cv?.matFromImageData) return full;
+    const mat = cv.matFromImageData(source);
+    try {
+        for (const method of [detectWithCanny, detectWithAdaptiveThreshold, detectWithBoundingRect]) {
+            const quad = method(mat);
+            if (!quad) continue;
+            const points = sortCorners(quad).map(p => ({x:clamp(p.x,0,w-1), y:clamp(p.y,0,h-1)}));
+            if (usable(points)) return points;
         }
+    } catch (e) {
+        console.warn('모서리 자동 감지 실패', e);
+    } finally {
+        mat.delete();
     }
-});
-
-sourceCanvas.addEventListener('mousemove', (e) => {
-    if (draggingPoint !== null) {
-        const rect = sourceCanvas.getBoundingClientRect();
-        const x = Math.max(0, Math.min(sourceCanvas.width, e.clientX - rect.left));
-        const y = Math.max(0, Math.min(sourceCanvas.height, e.clientY - rect.top));
-
-        points[draggingPoint] = { x, y };
-        drawSourceCanvas();
-        performTransform();
-    }
-});
-
-sourceCanvas.addEventListener('mouseup', () => {
-    draggingPoint = null;
-});
-
-sourceCanvas.addEventListener('mouseleave', () => {
-    draggingPoint = null;
-});
-
-// Perspective Transform
-function performTransform() {
-    const width = Math.round(Math.max(
-        distance(points[0], points[1]),
-        distance(points[2], points[3])
-    ));
-    const height = Math.round(Math.max(
-        distance(points[0], points[3]),
-        distance(points[1], points[2])
-    ));
-
-    resultCanvas.width = width;
-    resultCanvas.height = height;
-
-    const dstPoints = [
-        [0, 0],
-        [width - 1, 0],
-        [width - 1, height - 1],
-        [0, height - 1]
-    ];
-
-    const srcPoints = points.map(p => [p.x, p.y]);
-
-    // 역변환 행렬 필요: 결과 좌표 -> 원본 좌표
-    const matrix = getPerspectiveTransform(dstPoints, srcPoints);
-
-    // 순수한 이미지 데이터만 가져오기 (선과 핸들러 제외)
-    const tempCanvas = document.createElement('canvas');
-    tempCanvas.width = sourceCanvas.width;
-    tempCanvas.height = sourceCanvas.height;
-    const tempCtx = tempCanvas.getContext('2d');
-    tempCtx.drawImage(image, 0, 0, sourceCanvas.width, sourceCanvas.height);
-    const srcImageData = tempCtx.getImageData(0, 0, sourceCanvas.width, sourceCanvas.height);
-
-    const dstImageData = resultCtx.createImageData(width, height);
-
-    for (let y = 0; y < height; y++) {
-        for (let x = 0; x < width; x++) {
-            const srcCoord = transformPoint(matrix, x, y);
-            const color = bilinearSample(srcImageData, srcCoord[0], srcCoord[1]);
-
-            const idx = (y * width + x) * 4;
-            dstImageData.data[idx] = color[0];
-            dstImageData.data[idx + 1] = color[1];
-            dstImageData.data[idx + 2] = color[2];
-            dstImageData.data[idx + 3] = color[3];
-        }
-    }
-
-    resultCtx.putImageData(dstImageData, 0, 0);
+    return full;
 }
 
-function distance(p1, p2) {
-    return Math.sqrt((p2.x - p1.x) ** 2 + (p2.y - p1.y) ** 2);
+function perspective(input, guides, upright = []) {
+    const points = corners.map(p => ({
+        x:p.x * (input.width-1)/(source.width-1),
+        y:p.y * (input.height-1)/(source.height-1)
+    }));
+    const [a,b,c,d] = points;
+    const width = Math.max(distance(a,b),distance(c,d))+1;
+    const height = Math.max(distance(a,d),distance(b,c))+1;
+    const w = Math.max(2, Math.round(width)), h = Math.max(2, Math.round(height));
+    if (w*h > 45000000) throw new Error('사진 해상도가 너무 큽니다.');
+    const pairs = list => list.map(p => [p.x,p.y]);
+    const matrix = getPerspectiveTransform(pairs(rectangle(w,h)), pairs(points));
+    return Dewarp.render(input, new ImageData(w,h), matrix, guides, flat?.width || w, flat?.height || h, upright);
 }
 
-// Perspective transform 행렬 계산
+function redetect(both = true) {
+    lines = Dewarp.detect(flat,vertical);
+    if (both) others = Dewarp.detect(flat,!vertical);
+    selected = -1;
+    draft = null;
+    $('compare').checked = false;
+    const total = horizontalLines().length + verticalLines().length;
+    message(total ? '자동 감지 결과를 확인하세요. 잘못 잡힌 선은 선택해서 지울 수 있습니다.'
+        : '긴 선을 찾지 못했습니다. 왼쪽 사진에서 직접 표시할 수 있습니다.');
+}
+
+function rebuild() {
+    flat = perspective(source, []);
+    redetect();
+    paint();
+}
+
+function describe() {
+    $('count').textContent = horizontalLines().length;
+    $('vCount').textContent = verticalLines().length;
+    $('modeTitle').textContent = !editing ? '모서리 편집' : vertical ? '세로선 편집' : '글줄 편집';
+    $('cornersTab').setAttribute('aria-pressed', String(!editing));
+    $('linesTab').setAttribute('aria-pressed', String(editing && !vertical));
+    $('verticalTab').setAttribute('aria-pressed', String(editing && vertical));
+    $('lineTools').hidden = !editing;
+    $('cornerTools').hidden = editing;
+    $('deleteBtn').disabled = selected < 0;
+    $('clearBtn').disabled = !lines.length;
+    $('undoBtn').disabled = !historyStack.length && !draft;
+    $('addBtn').textContent = draft ? '추가 취소' : vertical ? '＋ 세로선 추가' : '＋ 글줄 추가';
+    $('addBtn').setAttribute('aria-pressed', String(!!draft));
+    $('hint').textContent = !editing ? '네 귀퉁이를 종이에 맞추세요. 놓으면 글줄을 다시 찾습니다.'
+        : draft ? '같은 선의 '+(vertical ? ['위쪽 끝','가운데','아래쪽 끝'] : ['왼쪽 끝','가운데','오른쪽 끝'])[draft.length]+'을 찍으세요. Esc로 취소합니다.'
+        : '점을 끌어 선을 맞추세요. 선을 끌면 '+(vertical?'좌우':'위아래')+'로 이동합니다. 결과 사진은 클릭해서 확대할 수 있습니다.';
+}
+
+function stroke(points, color, width, closed = false) {
+    ctx.beginPath();
+    points.forEach((p,i) => i ? ctx.lineTo(p.x,p.y) : ctx.moveTo(p.x,p.y));
+    if (closed) ctx.closePath();
+    ctx.lineWidth = width;
+    ctx.strokeStyle = color;
+    ctx.stroke();
+}
+
+function handles(points, color, r) {
+    for (const p of points) {
+        ctx.beginPath();
+        ctx.arc(p.x,p.y,r,0,2*Math.PI);
+        ctx.fillStyle = color;
+        ctx.fill();
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = r/3;
+        ctx.stroke();
+    }
+}
+
+function drawEditor() {
+    const raw = editing ? flat : source;
+    if (left.width !== raw.width || left.height !== raw.height) {
+        left.width = raw.width;
+        left.height = raw.height;
+    }
+    ctx.putImageData(raw,0,0);
+    const unit = left.width / (left.getBoundingClientRect().width || left.width);
+    if (!editing) {
+        stroke(corners,'#1277de',3*unit,true);
+        handles(corners,'#1277de',7*unit);
+        return;
+    }
+    lines.forEach(({points,automatic},i) => {
+        const active = selected === i;
+        const color = active ? '#db4b00' : automatic ? '#0072d5' : '#007a5a';
+        const trace = [];
+        for (let x = points[0].x; x <= points.at(-1).x; x += unit) trace.push({x,y:Dewarp.pathY(points,x)});
+        stroke(trace.map(asPoint),color,unit*(active?2:1.45));
+        handles(points.map(asPoint),color,unit*(active?4.8:3.2));
+    });
+    if (draft) {
+        stroke(draft.map(asPoint),'#d54400',unit*2);
+        handles(draft.map(asPoint),'#d54400',unit*5);
+    }
+}
+
+function paint() {
+    if (!flat) return;
+    describe();
+    drawEditor();
+    const preview = $('compare').checked || (!lines.length && !others.length)
+        ? new ImageData(flat.data.slice(),flat.width,flat.height) : perspective(source,horizontalLines(),verticalLines());
+    right.width = preview.width;
+    right.height = preview.height;
+    result.putImageData(preview,0,0);
+}
+
+function snapshot() {
+    return structuredClone({corners,lines,others,vertical,selected,editing,turn});
+}
+
+function remember(state = snapshot()) {
+    historyStack.push(state);
+    if (historyStack.length > 40) historyStack.shift();
+}
+
+function undo() {
+    if (drag) return;
+    if (draft) { draft = null; message(); paint(); return; }
+    if (!historyStack.length) return;
+    const prev = historyStack.pop();
+    const rotate = turn !== prev.turn;
+    ({corners,lines,others,vertical,selected,editing,turn} = prev);
+    if (rotate) source = readPhoto(maxSize);
+    flat = perspective(source,[]);
+    message();
+    paint();
+}
+
+function editMode(mode, up = false) {
+    if (mode && vertical !== up) {
+        [lines,others] = [others,lines];
+        vertical = up;
+    }
+    editing = mode;
+    draft = drag = null;
+    selected = -1;
+    message();
+    paint();
+}
+
+async function openFile(file) {
+    if (!file) return;
+    const seq = ++revision;
+    const url = URL.createObjectURL(file);
+    try {
+        const img = new Image();
+        img.src = url;
+        await img.decode();
+        if (seq !== revision) return;
+        if (Math.min(img.naturalWidth,img.naturalHeight) < 8) throw Error('사진이 너무 작습니다.');
+        photo = img;
+        sourceName = file.name.replace(/\.[^.]+$/,'');
+        $('name').textContent = file.name;
+        $('drop').hidden = true;
+        $('editor').hidden = false;
+        $('resetBtn').disabled = false;
+        historyStack = [];
+        editing = true;
+        vertical = false;
+        turn = 0;
+        drag = null;
+        source = readPhoto(maxSize);
+        corners = findCorners();
+        rebuild();
+    } catch (error) {
+        if (seq === revision) alert('사진을 열 수 없습니다. '+error.message);
+    } finally {
+        URL.revokeObjectURL(url);
+    }
+}
+
+function pointer(e) {
+    const r = left.getBoundingClientRect();
+    const p = asPoint({x:(e.clientX-r.left)*left.width/r.width, y:(e.clientY-r.top)*left.height/r.height});
+    const w = editing && vertical ? left.height : left.width;
+    const h = editing && vertical ? left.width : left.height;
+    return {x:clamp(p.x,0,w-1), y:clamp(p.y,editing?1:0,editing?h-2:h-1)};
+}
+
+function hit(p, radius) {
+    let best = radius, target;
+    const check = (q,i,j) => {
+        const d = distance(q,p);
+        if (d < best) { best = d; target = {line:i,point:j}; }
+    };
+    if (!editing) corners.forEach((q,j) => check(q,-1,j));
+    else {
+        lines.forEach(({points},i) => points.forEach((q,j) => check(q,i,j)));
+        if (!target) lines.forEach(({points},i) => {
+            if (p.x >= points[0].x && p.x <= points.at(-1).x)
+                check({x:p.x,y:Dewarp.pathY(points,p.x)}, i,-1);
+        });
+    }
+    return target;
+}
+
+function canSet(candidate) {
+    return Dewarp.valid(candidate,axisWidth(),vertical?flat.width:flat.height);
+}
+
+function addPoint(p) {
+    if (draft.length && p.x < draft.at(-1).x + 3) {
+        message(vertical ? '이전 점보다 아래쪽을 찍으세요.' : '이전 점보다 오른쪽을 찍으세요.',true);
+        return;
+    }
+    draft.push(p);
+    if (draft.length === 3) {
+        const next = [...lines, Dewarp.guide(draft)];
+        if (!canSet(next)) {
+            draft.pop();
+            message('다른 선과 겹칩니다. 점을 다시 찍거나 추가를 취소하세요.', true);
+        } else {
+            remember();
+            lines = next;
+            selected = lines.length-1;
+            draft = null;
+            $('compare').checked = false;
+            message('선을 추가했습니다. 점을 끌어 더 조정할 수 있습니다.');
+        }
+    } else message();
+    paint();
+}
+
+left.addEventListener('pointerdown', e => {
+    if (drag || e.button !== 0 || !e.isPrimary) return;
+    const p = pointer(e);
+    if (draft) { addPoint(p); return; }
+    const pick = hit(p, (e.pointerType === 'touch'?17:10)*left.width/left.getBoundingClientRect().width);
+    selected = pick?.line ?? -1;
+    if (pick) {
+        left.setPointerCapture(e.pointerId);
+        drag = {...pick, id:e.pointerId, at:p, old:snapshot(), moved:false};
+    }
+    describe();
+    drawEditor();
+});
+
+let frame;
+left.addEventListener('pointermove', e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const p = pointer(e);
+    if (!drag.moved && distance(p,drag.at)<1.5) return;
+    if (!editing) {
+        const next = corners.slice();
+        next[drag.point] = p;
+        if (!convex(next)) { message('네 모서리가 교차하지 않게 맞추세요.',true); return; }
+        corners = next;
+        flat = perspective(source,[]);
+        lines = []; others = [];
+        message('놓으면 글줄을 다시 찾습니다.');
+    } else {
+        const points = drag.old.lines[drag.line].points.map(q => ({...q}));
+        if (drag.point < 0) {
+            for (const q of points) q.y += p.y - drag.at.y;
+        } else {
+            const j = drag.point;
+            p.x = clamp(p.x, j ? points[j-1].x+2 : 0, j+1<points.length ? points[j+1].x-2 : axisWidth()-1);
+            points[j] = p;
+        }
+        const next = [...lines];
+        next[drag.line] = Dewarp.guide(points);
+        if (!canSet(next)) { message('다른 선을 넘을 수 없습니다.',true); return; }
+        lines = next;
+        $('compare').checked = false;
+        message();
+    }
+    drag.moved = true;
+    if (!frame) frame = requestAnimationFrame(() => { frame = null; paint(); });
+});
+
+function release(e) {
+    if (!drag || e.pointerId !== drag.id) return;
+    if (drag.moved) {
+        remember(drag.old);
+        if (!editing) redetect();
+    }
+    drag = null;
+    paint();
+}
+
+left.addEventListener('pointerup', release);
+left.addEventListener('pointercancel', release);
+left.addEventListener('lostpointercapture', release);
+$('openBtn').onclick = $('drop').onclick = () => $('fileInput').click();
+$('fileInput').onchange = e => { openFile(e.target.files[0]); e.target.value = ''; };
+document.addEventListener('dragover', e => e.preventDefault());
+document.addEventListener('drop', e => { e.preventDefault(); openFile(e.dataTransfer.files[0]); });
+$('cornersTab').onclick = () => editMode(false);
+$('linesTab').onclick = () => editMode(true);
+$('verticalTab').onclick = () => editMode(true,true);
+$('addBtn').onclick = () => { draft = draft ? null : []; selected = -1; message(); paint(); };
+$('undoBtn').onclick = undo;
+$('findBtn').onclick = () => { remember(); redetect(false); paint(); };
+$('deleteBtn').onclick = () => {
+    if (selected < 0) return;
+    remember();
+    lines.splice(selected,1);
+    selected = -1;
+    message();
+    paint();
+};
+$('clearBtn').onclick = () => {
+    remember();
+    lines = [];
+    selected = -1;
+    draft = null;
+    message('선택한 방향의 보정선을 지웠습니다.');
+    paint();
+};
+$('autoDetectBtn').onclick = () => { remember(); corners = findCorners(); rebuild(); };
+$('fullBtn').onclick = () => { remember(); corners = rectangle(source.width,source.height); rebuild(); };
+$('rotateBtn').onclick = () => {
+    remember();
+    turn = (turn+1)%4;
+    const h = source.height;
+    source = readPhoto(maxSize);
+    corners = corners.map(p => ({x:h-1-p.y,y:p.x}));
+    corners.unshift(corners.pop());
+    rebuild();
+};
+$('compare').onchange = paint;
+right.onclick = () => document.fullscreenElement ? document.exitFullscreen() : right.requestFullscreen?.();
+window.addEventListener('resize', () => { if (flat) drawEditor(); });
+window.addEventListener('keydown', e => {
+    if (!photo || drag || e.target.tagName === 'SELECT') return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==='z') {
+        e.preventDefault();
+        undo();
+    } else if (e.key === 'Escape' && draft) $('addBtn').click();
+    else if (e.key === 'Delete' && editing) $('deleteBtn').click();
+});
+$('resetBtn').onclick = () => {
+    revision++;
+    drag = draft = photo = source = flat = null;
+    lines = []; others = []; corners = []; historyStack = [];
+    left.width = right.width = 1;
+    $('drop').hidden = false;
+    $('editor').hidden = true;
+    $('resetBtn').disabled = true;
+    $('compare').checked = false;
+    $('name').textContent = '';
+    sourceName = '';
+};
+
+$('downloadBtn').onclick = async () => {
+    if (draft) { message('추가할 선을 완성하거나 취소한 뒤 저장하세요.',true); return; }
+    const seq = revision;
+    $('downloadBtn').disabled = true;
+    message('보정한 PNG를 준비합니다.');
+    try {
+        await new Promise(resolve => setTimeout(resolve,25));
+        if (seq !== revision) return;
+        const original = readPhoto(Infinity);
+        const pixels = perspective(original,horizontalLines(),verticalLines());
+        const c = document.createElement('canvas');
+        c.width = pixels.width;
+        c.height = pixels.height;
+        const out = c.getContext('2d');
+        out.putImageData(pixels,0,0);
+        let blob = await new Promise(resolve => c.toBlob(resolve, 'image/png'));
+        if (!blob) throw Error('PNG 인코딩에 실패했습니다.');
+        if (seq !== revision) return;
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(blob);
+        link.download = sourceName + '_보정.png';
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href),15000);
+        message('편집선을 제외한 보정본을 저장했습니다. '+c.width+' × '+c.height+' px');
+    } catch (error) {
+        message('저장 실패. '+error.message,true);
+    } finally {
+        $('downloadBtn').disabled = false;
+    }
+};
+
+$('autoDetectBtn').disabled = false;
+
 function getPerspectiveTransform(src, dst) {
     const A = [];
     const b = [];
@@ -243,166 +521,6 @@ function solveSystem(A, b) {
     return x;
 }
 
-// 점 변환
-function transformPoint(matrix, x, y) {
-    const w = matrix[2][0] * x + matrix[2][1] * y + matrix[2][2];
-    return [
-        (matrix[0][0] * x + matrix[0][1] * y + matrix[0][2]) / w,
-        (matrix[1][0] * x + matrix[1][1] * y + matrix[1][2]) / w
-    ];
-}
-
-// 바이리니어 보간
-function bilinearSample(imageData, x, y) {
-    const width = imageData.width;
-    const height = imageData.height;
-
-    if (x < 0 || x >= width - 1 || y < 0 || y >= height - 1) {
-        return [0, 0, 0, 0];
-    }
-
-    const x0 = Math.floor(x);
-    const y0 = Math.floor(y);
-    const x1 = x0 + 1;
-    const y1 = y0 + 1;
-
-    const dx = x - x0;
-    const dy = y - y0;
-
-    const getPixel = (px, py) => {
-        const idx = (py * width + px) * 4;
-        return [
-            imageData.data[idx],
-            imageData.data[idx + 1],
-            imageData.data[idx + 2],
-            imageData.data[idx + 3]
-        ];
-    };
-
-    const c00 = getPixel(x0, y0);
-    const c10 = getPixel(x1, y0);
-    const c01 = getPixel(x0, y1);
-    const c11 = getPixel(x1, y1);
-
-    return [
-        Math.round(c00[0] * (1 - dx) * (1 - dy) + c10[0] * dx * (1 - dy) + c01[0] * (1 - dx) * dy + c11[0] * dx * dy),
-        Math.round(c00[1] * (1 - dx) * (1 - dy) + c10[1] * dx * (1 - dy) + c01[1] * (1 - dx) * dy + c11[1] * dx * dy),
-        Math.round(c00[2] * (1 - dx) * (1 - dy) + c10[2] * dx * (1 - dy) + c01[2] * (1 - dx) * dy + c11[2] * dx * dy),
-        Math.round(c00[3] * (1 - dx) * (1 - dy) + c10[3] * dx * (1 - dy) + c01[3] * (1 - dx) * dy + c11[3] * dx * dy)
-    ];
-}
-
-// 원본 해상도로 변환 (다운로드용)
-function performHighResTransform() {
-    // 압축된 좌표를 원본 좌표로 변환
-    const originalPoints = points.map(p => ({
-        x: p.x / scale,
-        y: p.y / scale
-    }));
-
-    // 원본 크기로 결과 이미지 크기 계산
-    const width = Math.round(Math.max(
-        distanceOriginal(originalPoints[0], originalPoints[1]),
-        distanceOriginal(originalPoints[2], originalPoints[3])
-    ));
-    const height = Math.round(Math.max(
-        distanceOriginal(originalPoints[0], originalPoints[3]),
-        distanceOriginal(originalPoints[1], originalPoints[2])
-    ));
-
-    // 고해상도 캔버스 생성
-    const highResCanvas = document.createElement('canvas');
-    highResCanvas.width = width;
-    highResCanvas.height = height;
-    const highResCtx = highResCanvas.getContext('2d');
-
-    const dstPoints = [
-        [0, 0],
-        [width - 1, 0],
-        [width - 1, height - 1],
-        [0, height - 1]
-    ];
-
-    const srcPoints = originalPoints.map(p => [p.x, p.y]);
-    const matrix = getPerspectiveTransform(dstPoints, srcPoints);
-
-    // 원본 이미지 데이터 가져오기
-    const originalCanvas = document.createElement('canvas');
-    originalCanvas.width = image.width;
-    originalCanvas.height = image.height;
-    const originalCtx = originalCanvas.getContext('2d');
-    originalCtx.drawImage(image, 0, 0);
-    const srcImageData = originalCtx.getImageData(0, 0, image.width, image.height);
-
-    const dstImageData = highResCtx.createImageData(width, height);
-
-    // 변환 수행
-    for (let y = 0; y < height; y++) {
-        for (let x = 0; x < width; x++) {
-            const srcCoord = transformPoint(matrix, x, y);
-            const color = bilinearSample(srcImageData, srcCoord[0], srcCoord[1]);
-
-            const idx = (y * width + x) * 4;
-            dstImageData.data[idx] = color[0];
-            dstImageData.data[idx + 1] = color[1];
-            dstImageData.data[idx + 2] = color[2];
-            dstImageData.data[idx + 3] = color[3];
-        }
-    }
-
-    highResCtx.putImageData(dstImageData, 0, 0);
-    return highResCanvas;
-}
-
-function distanceOriginal(p1, p2) {
-    return Math.sqrt((p2.x - p1.x) ** 2 + (p2.y - p1.y) ** 2);
-}
-
-// 자동 문서 경계 감지 실행 함수
-function performAutoDetect() {
-    if (!cvReady || !image) return;
-
-    try {
-        const tempCanvas = document.createElement('canvas');
-        tempCanvas.width = sourceCanvas.width;
-        tempCanvas.height = sourceCanvas.height;
-        const tempCtx = tempCanvas.getContext('2d');
-        tempCtx.drawImage(image, 0, 0, tempCanvas.width, tempCanvas.height);
-
-        let src = cv.imread(tempCanvas);
-        let detectedCorners = null;
-
-        // 방법 1: Canny Edge Detection
-        detectedCorners = detectWithCanny(src);
-
-        // 방법 2: Adaptive Threshold (방법 1 실패 시)
-        if (!detectedCorners) {
-            detectedCorners = detectWithAdaptiveThreshold(src);
-        }
-
-        // 방법 3: 최후의 수단 - 가장 큰 윤곽선의 외접 사각형
-        if (!detectedCorners) {
-            detectedCorners = detectWithBoundingRect(src);
-        }
-
-        if (detectedCorners) {
-            points = sortCorners(detectedCorners);
-            drawSourceCanvas();
-            performTransform();
-        }
-
-        src.delete();
-
-    } catch (error) {
-        console.error('자동 감지 오류:', error);
-    }
-}
-
-// 자동 감지 버튼 클릭 이벤트
-autoDetectBtn.addEventListener('click', () => {
-    performAutoDetect();
-});
-
 // 방법 1: Canny Edge Detection
 function detectWithCanny(src) {
     let gray = new cv.Mat();
@@ -433,7 +551,7 @@ function detectWithCanny(src) {
             const contour = contours.get(i);
             const area = cv.contourArea(contour);
 
-            if (area < minArea) continue;
+            if (area < minArea) { contour.delete(); continue; }
 
             const perimeter = cv.arcLength(contour, true);
 
@@ -457,6 +575,7 @@ function detectWithCanny(src) {
                 }
                 approx.delete();
             }
+            contour.delete();
         }
 
         return bestQuad;
@@ -499,7 +618,7 @@ function detectWithAdaptiveThreshold(src) {
             const contour = contours.get(i);
             const area = cv.contourArea(contour);
 
-            if (area < minArea) continue;
+            if (area < minArea) { contour.delete(); continue; }
 
             const perimeter = cv.arcLength(contour, true);
 
@@ -521,6 +640,7 @@ function detectWithAdaptiveThreshold(src) {
                 }
                 approx.delete();
             }
+            contour.delete();
         }
 
         return bestQuad;
@@ -542,6 +662,7 @@ function detectWithBoundingRect(src) {
     let hierarchy = new cv.Mat();
     let contours = new cv.MatVector();
 
+    let maxContour = null;
     try {
         cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY);
         cv.GaussianBlur(gray, blurred, new cv.Size(5, 5), 0);
@@ -550,15 +671,15 @@ function detectWithBoundingRect(src) {
         cv.findContours(edges, contours, hierarchy, cv.RETR_LIST, cv.CHAIN_APPROX_SIMPLE);
 
         let maxArea = 0;
-        let maxContour = null;
 
         for (let i = 0; i < contours.size(); i++) {
             const contour = contours.get(i);
             const area = cv.contourArea(contour);
             if (area > maxArea) {
                 maxArea = area;
+                maxContour?.delete();
                 maxContour = contour;
-            }
+            } else contour.delete();
         }
 
         if (maxContour && maxArea > (src.rows * src.cols) * 0.05) {
@@ -576,6 +697,7 @@ function detectWithBoundingRect(src) {
         return null;
 
     } finally {
+        maxContour?.delete();
         gray.delete();
         blurred.delete();
         edges.delete();
@@ -606,24 +728,3 @@ function sortCorners(corners) {
         { x: bottomLeft.x, y: bottomLeft.y }
     ];
 }
-
-// 다운로드
-downloadBtn.addEventListener('click', () => {
-    const highResCanvas = performHighResTransform();
-    const link = document.createElement('a');
-    link.download = 'perspective-transform-result.png';
-    link.href = highResCanvas.toDataURL();
-    link.click();
-});
-
-// 초기화
-resetBtn.addEventListener('click', () => {
-    image = null;
-    points = [];
-    scale = 1;
-    sourceCtx.clearRect(0, 0, sourceCanvas.width, sourceCanvas.height);
-    resultCtx.clearRect(0, 0, resultCanvas.width, resultCanvas.height);
-    fileInput.value = '';
-    downloadBtn.disabled = true;
-    autoDetectBtn.disabled = true;
-});
