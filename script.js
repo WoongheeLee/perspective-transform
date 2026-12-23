@@ -81,7 +81,7 @@ function findCorners() {
     return full;
 }
 
-function perspective(input, guides, upright = []) {
+function perspective(input, guides, pageMode = 'original', upright = []) {
     const points = corners.map(p => ({
         x:p.x * (input.width-1)/(source.width-1),
         y:p.y * (input.height-1)/(source.height-1)
@@ -89,8 +89,10 @@ function perspective(input, guides, upright = []) {
     const [a,b,c,d] = points;
     const width = Math.max(distance(a,b),distance(c,d))+1;
     const height = Math.max(distance(a,d),distance(b,c))+1;
-    const w = Math.max(2, Math.round(width)), h = Math.max(2, Math.round(height));
-    if (w*h > 45000000) throw new Error('사진 해상도가 너무 큽니다.');
+    const [paperW,paperH] = pageMode === 'portrait' ? [2480,3508] : [3508,2480];
+    const scale = pageMode === 'original' ? 1 : Math.min((paperW - 120)/width, (paperH - 120)/height);
+    const w = Math.max(2, Math.round(width * scale)), h = Math.max(2, Math.round(height * scale));
+    if (w*h > 45000000) throw new Error('사진 해상도가 너무 큽니다. A4 저장을 선택하세요.');
     const pairs = list => list.map(p => [p.x,p.y]);
     const matrix = getPerspectiveTransform(pairs(rectangle(w,h)), pairs(points));
     return Dewarp.render(input, new ImageData(w,h), matrix, guides, flat?.width || w, flat?.height || h, upright);
@@ -185,7 +187,7 @@ function paint() {
     describe();
     drawEditor();
     const preview = $('compare').checked || (!lines.length && !others.length)
-        ? new ImageData(flat.data.slice(),flat.width,flat.height) : perspective(source,horizontalLines(),verticalLines());
+        ? new ImageData(flat.data.slice(),flat.width,flat.height) : perspective(source,horizontalLines(),'original',verticalLines());
     right.width = preview.width;
     right.height = preview.height;
     result.putImageData(preview,0,0);
@@ -429,27 +431,55 @@ $('resetBtn').onclick = () => {
     sourceName = '';
 };
 
+// canvas.toBlob()의 기본 밀도 대신 PNG의 pHYs에 실제 300 dpi를 쓴다.
+async function printDensity(blob) {
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const view = new DataView(bytes.buffer);
+    const chunk = new Uint8Array([0,0,0,9,112,72,89,115,0,0,46,35,0,0,46,35,1,0,0,0,0]);
+    let crc = -1;
+    for (const b of chunk.subarray(4,17)) {
+        crc ^= b;
+        for (let i=0;i<8;i++) crc = (crc>>>1) ^ (crc&1 ? 0xedb88320 : 0);
+    }
+    new DataView(chunk.buffer).setUint32(17,~crc);
+    const parts = [bytes.subarray(0,33),chunk];
+    for (let p=33;p<bytes.length;) {
+        const end = p + 12 + view.getUint32(p);
+        if (view.getUint32(p+4) !== 0x70485973) parts.push(bytes.subarray(p,end));
+        p = end;
+    }
+    return new Blob(parts,{type:'image/png'});
+}
+
 $('downloadBtn').onclick = async () => {
     if (draft) { message('추가할 선을 완성하거나 취소한 뒤 저장하세요.',true); return; }
-    const seq = revision;
+    const format = $('format').value, seq = revision;
+    const a4 = format !== 'original';
     $('downloadBtn').disabled = true;
     message('보정한 PNG를 준비합니다.');
     try {
         await new Promise(resolve => setTimeout(resolve,25));
         if (seq !== revision) return;
         const original = readPhoto(Infinity);
-        const pixels = perspective(original,horizontalLines(),verticalLines());
+        const pixels = perspective(original,horizontalLines(),format,verticalLines());
         const c = document.createElement('canvas');
-        c.width = pixels.width;
-        c.height = pixels.height;
+        c.width = a4 ? (format==='portrait'?2480:3508) : pixels.width;
+        c.height = a4 ? (format==='portrait'?3508:2480) : pixels.height;
         const out = c.getContext('2d');
-        out.putImageData(pixels,0,0);
+        const x = Math.floor((c.width-pixels.width)/2), y = Math.floor((c.height-pixels.height)/2);
+        out.putImageData(pixels,x,y);
+        if (a4) {
+            out.globalCompositeOperation = 'destination-over';
+            out.fillStyle = 'white';
+            out.fillRect(0,0,c.width,c.height);
+        }
         let blob = await new Promise(resolve => c.toBlob(resolve, 'image/png'));
         if (!blob) throw Error('PNG 인코딩에 실패했습니다.');
+        if (a4) blob = await printDensity(blob);
         if (seq !== revision) return;
         const link = document.createElement('a');
         link.href = URL.createObjectURL(blob);
-        link.download = sourceName + '_보정.png';
+        link.download = sourceName + (a4 ? '_A4' : '_보정') + '.png';
         link.click();
         setTimeout(() => URL.revokeObjectURL(link.href),15000);
         message('편집선을 제외한 보정본을 저장했습니다. '+c.width+' × '+c.height+' px');
