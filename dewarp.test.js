@@ -12,6 +12,7 @@ function sheet(width, height, sample) {
     return {width,height,data};
 }
 
+const I = [[1,0,0],[0,1,0],[0,0,1]];
 const w = 640, h = 870;
 const bend = x => 28*Math.sin((x-25)*Math.PI/590);
 function curved(x,y) {
@@ -20,6 +21,93 @@ function curved(x,y) {
     if (baseline%55<10 && x%17>4 && x%100>6) return 22;
     return 240;
 }
+
+test('automatic lines reduce vertical variation on synthetic bent rows', () => {
+    const original = sheet(w,h,curved);
+    const guides = D.detect(original);
+    assert.ok(guides.length >= 5);
+    assert.ok(D.valid(guides,w,h));
+    const fixed = D.render(original,sheet(w,h,()=>0),I,guides,w,h);
+    function variance(img) {
+        let sum=0, count=0;
+        for (let row=165;row<=660;row+=55) {
+            const centers=[];
+            for (let x=32;x<w-32;x++) {
+                let mass=0,weighted=0;
+                for (let y=row-5;y<row+44;y++) if (img.data[(y*w+x)*4]<105) {
+                    weighted+=y; mass++;
+                }
+                if (mass) centers.push(weighted/mass);
+            }
+            assert.ok(centers.length>200);
+            const avg=centers.reduce((a,b)=>a+b)/centers.length;
+            sum+=centers.reduce((v,y)=>v+(y-avg)**2,0);
+            count+=centers.length;
+        }
+        return Math.sqrt(sum/count);
+    }
+    const a=variance(original), b=variance(fixed);
+    console.log('row height standard deviation (px)',a.toFixed(2),b.toFixed(2));
+    assert.ok(b < a*.25);
+});
+
+test('blank paper and shadows do not generate rows', () => {
+    assert.deepEqual(D.detect(sheet(w,h,(x,y)=>140+80*x/w+20*y/h)),[]);
+});
+
+test('manual curves keep the image boundaries fixed and reject crossing lines', () => {
+    const arc = D.guide([{x:25,y:111},{x:173,y:155},{x:593,y:113}]);
+    const second = D.guide([{x:55,y:150},{x:303,y:123},{x:565,y:150}]);
+    assert.ok(!D.valid([arc,second],w,h));
+    const map = D.columnMap([arc],w,h,2*w-1,2*h-1);
+    for(const x of [0,50,346,1200,2*w-2]) {
+        const ys=map(x);
+        assert.equal(ys[0],0);
+        assert.equal(ys.at(-1),2*h-2);
+        for(let i=1;i<ys.length;i++) assert.ok(ys[i]>ys[i-1]);
+        const source=ys[Math.round(arc.target*2)]/2;
+        const line=D.pathY(arc.points,x/2);
+        if (x/2>=25 && x/2<=593) assert.ok(Math.abs(source-line)<1);
+        else { // correction fades beyond the ends of the marked segment
+            assert.ok(source >= line-.4 && source <= arc.target+.4);
+        }
+    }
+});
+
+test('identity preserves every pixel at the right and bottom edges too', () => {
+    const src=sheet(13,19,(x,y)=>x*y);
+    const dst=D.render(src,sheet(13,19,()=>0),I,[],13,19);
+    assert.deepEqual(dst.data,src.data);
+});
+
+test('automatic vertical guide straightens a curved table border', () => {
+    const src = sheet(w,h,(x,y) => Math.abs(x-213-15*Math.sin(Math.PI*y/h))<1.4 ? 16 : 238);
+    const cols = D.detect(src,true);
+    assert.equal(cols.length,1);
+    assert.ok(D.valid(cols,h,w));
+    const dst = D.render(src,sheet(w,h,()=>0),I,[],w,h,cols);
+    function spread(image) {
+        const centers = [];
+        for (let y=40;y<h-40;y++) {
+            let sum=0, n=0;
+            for (let x=200;x<=245;x++) {
+                if (image.data[4*(y*w+x)] < 127) { sum += x; n++; }
+            }
+            assert.ok(n>0);
+            centers.push(sum/n);
+        }
+        const mean = centers.reduce((s,x)=>s+x,0)/centers.length;
+        return Math.sqrt(centers.reduce((s,x)=>s+(x-mean)**2,0)/centers.length);
+    }
+    const before=spread(src), after=spread(dst);
+    console.log('column position standard deviation (px)',before.toFixed(2),after.toFixed(2));
+    assert.ok(after < before*.25);
+});
+
+test('manual guides require strictly increasing point positions', () => {
+    const invalid = D.guide([{x:25,y:120},{x:25,y:130},{x:380,y:130}]);
+    assert.equal(D.valid([invalid],w,h),false);
+});
 
 test('independent paper edges survive a hidden corner and a cropped bottom', () => {
     const src = sheet(w,h,(x,y) => {
