@@ -9,6 +9,7 @@ const distance = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
 let photo, source, flat, corners = [], lines = [], historyStack = [];
 let selected = -1, editing = true, draft = null, drag = null, turn = 0, revision = 0;
 let sourceName = '';
+let curlState = null;
 // lines는 선택한 축의 선 목록이다. 세로선은 편집 좌표도 x와 y를 바꿔 쓴다.
 let vertical = false, others = [];
 const horizontalLines = () => vertical ? others : lines;
@@ -26,7 +27,7 @@ function sizeOfCanvas(w, h, max) {
     return [Math.max(2, Math.round(w * scale)), Math.max(2, Math.round(h * scale))];
 }
 
-function readPhoto(max) {
+function readPhoto(max, withCurl = true) {
     const w = photo.naturalWidth, h = photo.naturalHeight;
     const [u,v] = sizeOfCanvas(w,h,max);
     const canvas = document.createElement('canvas');
@@ -38,6 +39,10 @@ function readPhoto(max) {
     c.drawImage(photo, -u/2, -v/2, u, v);
     const pixels = c.getImageData(0, 0, canvas.width, canvas.height);
     canvas.width = canvas.height = 1;
+    if (withCurl && curlState) {
+        const {fit, strength, white, direction} = curlState;
+        PaperCurl.apply(pixels, fit, strength, white, turn-direction);
+    }
     return pixels;
 }
 
@@ -116,6 +121,7 @@ function rebuild() {
 }
 
 function describe() {
+    $('curlBtn').setAttribute('aria-pressed',String(!!curlState));
     $('count').textContent = horizontalLines().length;
     $('vCount').textContent = verticalLines().length;
     $('modeTitle').textContent = !editing ? '모서리 편집' : vertical ? '세로선 편집' : '글줄 편집';
@@ -188,14 +194,15 @@ function paint() {
     drawEditor();
     const preview = $('compare').checked || (!lines.length && !others.length)
         ? new ImageData(flat.data.slice(),flat.width,flat.height) : perspective(source,horizontalLines(),'original',verticalLines());
-    if ($('scan').checked) Dewarp.scan(preview);
+    if ($('scan').checked) Dewarp.scan(preview, curlState?.white);
     right.width = preview.width;
     right.height = preview.height;
     result.putImageData(preview,0,0);
 }
 
 function snapshot() {
-    return structuredClone({corners,lines,others,vertical,selected,editing,turn});
+    // 말림 지도는 적용 후 변하지 않아 실행 취소 기록 사이에서 공유한다.
+    return {...structuredClone({corners,lines,others,vertical,selected,editing,turn}), curlState};
 }
 
 function remember(state = snapshot()) {
@@ -208,9 +215,9 @@ function undo() {
     if (draft) { draft = null; message(); paint(); return; }
     if (!historyStack.length) return;
     const prev = historyStack.pop();
-    const rotate = turn !== prev.turn;
-    ({corners,lines,others,vertical,selected,editing,turn} = prev);
-    if (rotate) source = readPhoto(maxSize);
+    const refresh = turn !== prev.turn || curlState !== prev.curlState;
+    ({corners,lines,others,vertical,selected,editing,turn,curlState} = prev);
+    if (refresh) source = readPhoto(maxSize);
     flat = perspective(source,[]);
     message();
     paint();
@@ -238,6 +245,7 @@ async function openFile(file) {
         await img.decode();
         if (seq !== revision) return;
         if (Math.min(img.naturalWidth,img.naturalHeight) < 8) throw Error('사진이 너무 작습니다.');
+        curlState = null;
         photo = img;
         sourceName = file.name.replace(/\.[^.]+$/,'');
         $('name').textContent = file.name;
@@ -374,7 +382,7 @@ left.addEventListener('lostpointercapture', release);
 $('openBtn').onclick = $('drop').onclick = () => $('fileInput').click();
 $('fileInput').onchange = e => { openFile(e.target.files[0]); e.target.value = ''; };
 document.addEventListener('dragover', e => e.preventDefault());
-document.addEventListener('drop', e => { e.preventDefault(); openFile(e.dataTransfer.files[0]); });
+document.addEventListener('drop', e => { e.preventDefault(); if (!$('curlDialog').open) openFile(e.dataTransfer.files[0]); });
 $('cornersTab').onclick = () => editMode(false);
 $('linesTab').onclick = () => editMode(true);
 $('verticalTab').onclick = () => editMode(true,true);
@@ -412,7 +420,7 @@ $('compare').onchange = $('scan').onchange = paint;
 right.onclick = () => document.fullscreenElement ? document.exitFullscreen() : right.requestFullscreen?.();
 window.addEventListener('resize', () => { if (flat) drawEditor(); });
 window.addEventListener('keydown', e => {
-    if (!photo || drag || e.target.tagName === 'SELECT') return;
+    if (!photo || drag || $('curlDialog').open || e.target.tagName === 'SELECT') return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==='z') {
         e.preventDefault();
         undo();
@@ -421,6 +429,7 @@ window.addEventListener('keydown', e => {
 });
 $('resetBtn').onclick = () => {
     revision++;
+    curlState = null;
     drag = draft = photo = source = flat = null;
     lines = []; others = []; corners = []; historyStack = [];
     left.width = right.width = 1;
@@ -463,7 +472,7 @@ $('downloadBtn').onclick = async () => {
         if (seq !== revision) return;
         const original = readPhoto(Infinity);
         const pixels = perspective(original,horizontalLines(),format,verticalLines());
-        if ($('scan').checked) Dewarp.scan(pixels);
+        if ($('scan').checked) Dewarp.scan(pixels, curlState?.white);
         const c = document.createElement('canvas');
         c.width = a4 ? (format==='portrait'?2480:3508) : pixels.width;
         c.height = a4 ? (format==='portrait'?3508:2480) : pixels.height;

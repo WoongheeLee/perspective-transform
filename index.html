@@ -41,6 +41,7 @@
                 <button id="deleteBtn" disabled>선 삭제</button>
                 <button id="clearBtn">이 방향 지우기</button>
             </div>
+            <button id="curlBtn" aria-pressed="false">종이 말림</button>
             <button id="undoBtn" disabled>되돌리기</button>
         </div>
         <p id="hint"></p>
@@ -78,8 +79,44 @@
         </details>
     </section>
 </main>
+<dialog id="curlDialog" aria-labelledby="curlTitle">
+    <header>
+        <h2 id="curlTitle">종이 말림 펴기</h2>
+        <button id="curlCancel">닫기</button>
+    </header>
+    <p id="curlHint">사진 왼쪽 위가 말린 경우에 사용하세요. 다른 모서리는 먼저 모서리 탭에서 사진을 돌리세요.</p>
+    <div class="panes">
+        <section class="pane">
+            <div class="caption"><h2>원본 윤곽</h2><label><input type="checkbox" id="curlOverlay" checked> 경계 표시</label></div>
+            <div class="paper"><canvas id="curlOriginal" aria-label="종이 가장자리와 가려진 구간의 기준점"></canvas></div>
+        </section>
+        <section class="pane">
+            <div class="caption"><h2>말림 보정 결과</h2><label><input type="checkbox" id="curlWhite" checked> 윤곽 밖 흰색</label></div>
+            <div class="paper"><canvas id="curlPreview" aria-label="종이 말림만 보정한 미리보기"></canvas></div>
+        </section>
+    </div>
+    <div class="curl-controls">
+        <div class="actions">
+            <label>펴는 강도 <input type="range" min="0" max="100" value="88" id="curlAmount"><output id="curlValue" for="curlAmount"></output></label>
+            <label><input type="checkbox" id="curlMissing"> 윗변 잘림</label>
+            <button id="curlAuto">윤곽 다시 찾기</button>
+        </div>
+        <div class="actions">
+            <button id="curlRemove">말림 보정 해제</button>
+            <button id="curlApply" class="primary">적용</button>
+        </div>
+    </div>
+    <p id="curlFeedback" role="status"></p>
+    <details><summary>네 점은 어디에 놓나요?</summary>
+      <p>1번은 왼쪽의 곧은 가장자리, 2번은 말려서 가려지기 시작한 곳, 3번은 윗변이 다시 보이기 시작한 곳, 4번은 윗변의 곧은 부분입니다. 점을 드래그하면 그 주변의 밝기 변화를 따라 경계를 찾습니다. 파란색은 종이 가장자리, 주황색은 가려진 구간입니다.</p>
+      <p>윗변이 잘렸다면 3번과 4번을 가려진 경계가 사진 위쪽에서 끝나는 방향으로 놓으세요. 왼쪽 변만으로 말림을 추정하므로 강도를 낮춰 비교하세요. 윤곽 밖을 흰색으로 채우면 잘못 찾은 경계 안팎의 글자가 잘릴 수 있습니다.</p>
+      <p>적용하면 기존 글줄과 세로선을 다시 찾습니다. 이전 편집은 되돌리기로 복구할 수 있습니다.</p>
+    </details>
+</dialog>
+<script src="paper-curl.js"></script>
 <script src="dewarp.js"></script>
 <script src="script.js"></script>
+<script src="curl-editor.js"></script>
 <script async src="https://docs.opencv.org/4.5.2/opencv.js"></script>
 </body>
 </html>
