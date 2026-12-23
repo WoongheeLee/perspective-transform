@@ -18,3 +18,11 @@ test('the offline page contains the application in dependency order with no remo
         offset = start + code.length;
     }
 });
+
+test('the header trial runs after the editor only when explicitly requested', () => {
+    assert.doesNotMatch(buildOffline(), /HeaderRule|ruleBtn/);
+    const trial = buildOffline({ headerRule: true });
+    assert.ok(trial.indexOf('const HeaderRule =') > trial.indexOf('function paint()'));
+    assert.ok(trial.indexOf('HeaderRule.refine(flat, lines)') > trial.indexOf('const HeaderRule ='));
+    assert.doesNotMatch(trial, /<script\b[^>]*\bsrc=|<link\b[^>]*\bhref=|docs\.opencv\.org/i);
+});
