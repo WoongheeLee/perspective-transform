@@ -49,6 +49,14 @@ uv run --locked python -m perspective_transform data/page.jpg outputs/page.png -
 
 출력은 새 PNG 파일로 저장하며 기존 파일은 덮어쓰지 않는다. Python에서는 `from perspective_transform import rectify`로 불러와 `rectify(image, corners)`를 호출한다. 입력은 NumPy 이미지 배열과 (4, 2) 형태의 좌표다. 브라우저의 원본 비율 모드처럼 마주 보는 두 변 중 긴 쪽을 기준으로 출력 크기를 정한다. 픽셀 보간 방식에 따라 색상 값에는 작은 차이가 생길 수 있다.
 
+### 글줄과 세로선 보정
+
+`--dewarp` 또는 `rectify(image, corners, dewarp=True)`로 휨을 보정한다. 미리보기에서 주변보다 어두운 획의 밀도를 따라 글줄과 가는 세로선을 추적하고, 이웃 선 사이의 변위를 보간한다. 원근 변환과 합성한 좌표로 원본을 한 번 샘플링한다. 선이 충분하지 않으면 원근 보정 결과를 유지한다. 글줄이 원래 수평이 아닌 양식에서는 이 옵션을 끄고 비교한다.
+
+```sh
+uv run --locked python -m perspective_transform data/page.jpg outputs/lines.png --dewarp
+```
+
 로컬 문서는 `data/`, 결과는 `outputs/`, 모델 가중치는 `checkpoints/`에 둔다. 세 디렉터리는 Git 추적에서 제외한다.
 
 ## 겹쳐서 말린 종이

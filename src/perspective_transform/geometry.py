@@ -5,9 +5,12 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from .corners import detect_corners
+from .dewarp import render_guided
 
 
-def rectify(image: np.ndarray, corners: ArrayLike | None = None) -> np.ndarray:
+def rectify(
+    image: np.ndarray, corners: ArrayLike | None = None, *, dewarp: bool = False
+) -> np.ndarray:
     """Use TL, TR, BR, BL coordinates or detect them and keep the frame on failure."""
     if image.ndim not in (2, 3) or min(image.shape[:2]) < 2:
         raise ValueError("Expected a grayscale or color image at least 2 by 2 pixels")
@@ -15,6 +18,8 @@ def rectify(image: np.ndarray, corners: ArrayLike | None = None) -> np.ndarray:
     if corners is None:
         corners = detect_corners(image)
         if corners is None:
+            if dewarp:
+                return render_guided(image, np.eye(3), (width, height))
             return image.copy()
     points = np.asarray(corners, dtype=np.float32)
     if points.shape != (4, 2) or not np.isfinite(points).all():
@@ -33,6 +38,8 @@ def rectify(image: np.ndarray, corners: ArrayLike | None = None) -> np.ndarray:
     rectangle = np.float32([[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1]])
     # As in Dewarp.render, map output pixels back to the input photograph.
     matrix = cv2.getPerspectiveTransform(rectangle, points)
+    if dewarp:
+        return render_guided(image, matrix, (w, h))
     return cv2.warpPerspective(
         image,
         matrix,

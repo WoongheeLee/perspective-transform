@@ -16,6 +16,9 @@ def main() -> None:
     parser.add_argument("photo", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument(
+        "--dewarp", action="store_true", help="Straighten text rows and vertical rules"
+    )
+    parser.add_argument(
         "--corners",
         type=float,
         nargs=8,
@@ -34,7 +37,7 @@ def main() -> None:
         if photo is None:
             parser.error("Cannot decode input image")
         corners = np.reshape(args.corners, (4, 2)) if args.corners else None
-        result = rectify(photo, corners)
+        result = rectify(photo, corners, dewarp=args.dewarp)
         ok, png = cv2.imencode(".png", result)
         if not ok:
             parser.error("Cannot encode PNG")
