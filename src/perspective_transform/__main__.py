@@ -1,11 +1,13 @@
 """Rectify a document locally and save a new PNG."""
 
 import argparse
+import sys
 from pathlib import Path
 
 import cv2
 import numpy as np
 
+from .curl import detect_curl
 from .geometry import rectify
 
 
@@ -15,6 +17,22 @@ def main() -> None:
     )
     parser.add_argument("photo", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument(
+        "--rotate",
+        type=int,
+        default=0,
+        choices=(0, 90, 180, 270),
+        help="Clockwise rotation before detection",
+    )
+    parser.add_argument(
+        "--curl",
+        type=float,
+        nargs="?",
+        const=0.88,
+        default=0,
+        metavar="STRENGTH",
+        help="Correct an upper-left curl (0 to 1, default 0.88 when enabled)",
+    )
     parser.add_argument(
         "--dewarp", action="store_true", help="Straighten text rows and vertical rules"
     )
@@ -28,6 +46,8 @@ def main() -> None:
     args = parser.parse_args()
     if args.output.suffix.lower() != ".png":
         parser.error("Output must be a PNG file")
+    if not 0 <= args.curl <= 1:
+        parser.error("--curl strength must be between 0 and 1")
 
     try:
         # Let pathlib handle Unicode filenames on Windows.
@@ -36,6 +56,17 @@ def main() -> None:
         )
         if photo is None:
             parser.error("Cannot decode input image")
+        if args.rotate:
+            photo = np.ascontiguousarray(np.rot90(photo, -(args.rotate // 90)))
+        if args.curl:
+            curl = detect_curl(photo)
+            if curl is None:
+                print(
+                    "No reliable curled corner found. Skipping curl correction.",
+                    file=sys.stderr,
+                )
+            else:
+                photo = curl.apply(photo, args.curl)
         corners = np.reshape(args.corners, (4, 2)) if args.corners else None
         result = rectify(photo, corners, dewarp=args.dewarp)
         ok, png = cv2.imencode(".png", result)

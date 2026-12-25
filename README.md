@@ -49,6 +49,16 @@ uv run --locked python -m perspective_transform data/page.jpg outputs/page.png -
 
 출력은 새 PNG 파일로 저장하며 기존 파일은 덮어쓰지 않는다. Python에서는 `from perspective_transform import rectify`로 불러와 `rectify(image, corners)`를 호출한다. 입력은 NumPy 이미지 배열과 (4, 2) 형태의 좌표다. 브라우저의 원본 비율 모드처럼 마주 보는 두 변 중 긴 쪽을 기준으로 출력 크기를 정한다. 픽셀 보간 방식에 따라 색상 값에는 작은 차이가 생길 수 있다.
 
+### 한쪽 모서리의 말림 보정
+
+아래처럼 출력 경로 뒤에 `--curl`을 붙이면 원근 보정 전에 왼쪽 위 말림을 추정한다. 강도는 0~1이며 생략하면 0.88이다. 다른 방향의 모서리는 `--rotate 90`처럼 시계 방향으로 먼저 돌린다. 수동 `--corners`는 회전과 말림 보정이 끝난 이미지 좌표다.
+
+```sh
+uv run --locked python -m perspective_transform data/page.jpg outputs/curl.png --curl 0.88 --dewarp
+```
+
+Python에서 `detect_curl(image)`는 경계 근거가 부족하면 `None`을 반환한다. 성공하면 `fit.apply(image, strength=0.88)`로 적용한다. `anchors`로 왼쪽 직선 구간, 겹침 시작, 겹침 끝, 위쪽 직선 구간의 네 점을 이미지 픽셀 단위로 지정할 수 있다. 윗변이 잘렸을 때는 수동 기준점과 함께 `cropped_top=True`를 준다. 그림자나 겹침을 말림으로 오인할 수 있어 기본값은 꺼져 있다. Python은 윤곽 밖을 흰색으로 지우지 않는다.
+
 ### 글줄과 세로선 보정
 
 `--dewarp` 또는 `rectify(image, corners, dewarp=True)`로 휨을 보정한다. 미리보기에서 주변보다 어두운 획의 밀도를 따라 글줄과 가는 세로선을 추적하고, 이웃 선 사이의 변위를 보간한다. 원근 변환과 합성한 좌표로 원본을 한 번 샘플링한다. 선이 충분하지 않으면 원근 보정 결과를 유지한다. 글줄이 원래 수평이 아닌 양식에서는 이 옵션을 끄고 비교한다.
