@@ -17,11 +17,10 @@ def main() -> None:
     parser.add_argument("output", type=Path)
     parser.add_argument(
         "--corners",
-        required=True,
         type=float,
         nargs=8,
         metavar=("X1", "Y1", "X2", "Y2", "X3", "Y3", "X4", "Y4"),
-        help="Pixel coordinates clockwise from top left",
+        help="Override detection with pixel coordinates clockwise from top left",
     )
     args = parser.parse_args()
     if args.output.suffix.lower() != ".png":
@@ -34,7 +33,8 @@ def main() -> None:
         )
         if photo is None:
             parser.error("Cannot decode input image")
-        result = rectify(photo, np.reshape(args.corners, (4, 2)))
+        corners = np.reshape(args.corners, (4, 2)) if args.corners else None
+        result = rectify(photo, corners)
         ok, png = cv2.imencode(".png", result)
         if not ok:
             parser.error("Cannot encode PNG")

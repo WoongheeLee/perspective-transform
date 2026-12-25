@@ -4,12 +4,18 @@ import cv2
 import numpy as np
 from numpy.typing import ArrayLike
 
+from .corners import detect_corners
 
-def rectify(image: np.ndarray, corners: ArrayLike) -> np.ndarray:
-    """Rectify a page given TL, TR, BR, BL pixel coordinates in (x, y) order."""
+
+def rectify(image: np.ndarray, corners: ArrayLike | None = None) -> np.ndarray:
+    """Use TL, TR, BR, BL coordinates or detect them and keep the frame on failure."""
     if image.ndim not in (2, 3) or min(image.shape[:2]) < 2:
         raise ValueError("Expected a grayscale or color image at least 2 by 2 pixels")
     height, width = image.shape[:2]
+    if corners is None:
+        corners = detect_corners(image)
+        if corners is None:
+            return image.copy()
     points = np.asarray(corners, dtype=np.float32)
     if points.shape != (4, 2) or not np.isfinite(points).all():
         raise ValueError("Expected four finite (x, y) corners")

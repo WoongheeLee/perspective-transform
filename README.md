@@ -4,7 +4,7 @@
 
 ## Python 연구 환경
 
-브라우저 도구는 그대로 사용할 수 있다. Python에서는 네 모서리를 지정해 원근만 보정한 결과를 비교 기준으로 삼는다. 자동 모서리 감지, 말림 및 글줄 보정은 현재 브라우저에서 제공한다.
+브라우저 도구는 그대로 사용할 수 있다. Python에서는 원근만 보정한 결과를 비교 기준으로 삼는다.
 
 리포 루트에서 [uv](https://docs.astral.sh/uv/)로 실행한다. `.python-version`은 Python 3.12를 지정하고 `uv.lock`은 패키지 버전을 고정한다.
 
@@ -25,7 +25,13 @@ uv run --locked pytest -q
 
 ### 원근 보정
 
-사진을 `data/`에 두고 왼쪽 위, 오른쪽 위, 오른쪽 아래, 왼쪽 아래 순서로 네 점의 `x y` 픽셀 좌표를 준다. 원점은 이미지 왼쪽 위 (0, 0)이다. 아래 좌표는 예시이므로 사진에 맞게 바꾼다.
+사진을 `data/`에 두고 실행하면 어두운 배경에서 밝은 종이로 바뀌는 경계를 변마다 찾아 원근을 보정한다. 경계가 충분하지 않으면 사진 전체를 유지한다.
+
+```sh
+uv run --locked python -m perspective_transform data/page.jpg outputs/auto.png
+```
+
+직접 지정할 때는 왼쪽 위, 오른쪽 위, 오른쪽 아래, 왼쪽 아래 순서로 네 점의 `x y` 픽셀 좌표를 준다. 원점은 이미지 왼쪽 위 (0, 0)이다. 아래 좌표는 예시이므로 사진에 맞게 바꾼다.
 
 ```sh
 uv run --locked python -m perspective_transform data/page.jpg outputs/page.png --corners 80 54 546 77 610 869 7 869

@@ -5,7 +5,24 @@ import cv2
 import numpy as np
 import pytest
 
-from perspective_transform import rectify
+from perspective_transform import detect_corners, rectify
+
+
+def test_hidden_corner_and_cropped_bottom():
+    y, x = np.indices((870, 640))
+    outside = (y < 50 + 0.05 * x) | (x < 85 - 0.09 * y) | (x > 540 + 0.08 * y)
+    image = np.where(outside, 65, 218).astype(np.uint8)
+    image[:160, :100] = 135
+    expected = [[80, 54], [546, 77], [610, 869], [7, 869]]
+    np.testing.assert_allclose(detect_corners(image), expected, atol=7)
+    assert rectify(image).shape[1] < image.shape[1]
+
+
+def test_no_visible_page_keeps_the_whole_image():
+    image = np.full((320, 240, 3), 230, dtype=np.uint8)
+    image[30::20, 20:220] = 25
+    assert detect_corners(image) is None
+    np.testing.assert_array_equal(rectify(image), image)
 
 
 def test_identity_includes_last_row_and_column():
