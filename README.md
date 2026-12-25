@@ -25,6 +25,14 @@ uv run --locked pytest -q
 
 OpenCV가 읽은 배열은 `torch.from_numpy`로 직접 전달한다. torchvision이 필요한 실험은 `uv run --extra dl --with torchvision python`처럼 해당 실행에만 추가할 수 있다.
 
+### 선택 사항 — GPU 역전파 검사
+
+CUDA 12.4를 지원하는 NVIDIA 환경에서 아래 명령으로 별도의 PyTorch 빌드를 실행할 수 있다. 프로젝트의 `.venv`와 드라이버는 그대로 유지한다. 합성 문서를 반 픽셀 이동하고 픽셀 오차를 이동량으로 미분해 계산 경로를 확인한다. 모델 가중치나 문서 파일은 필요 없다.
+
+```sh
+uv run --locked --isolated --index https://download.pytorch.org/whl/cu124 --with "torch==2.6.0+cu124" experiments/check_cuda.py
+```
+
 ### 원근 보정
 
 사진을 `data/`에 두고 실행하면 어두운 배경에서 밝은 종이로 바뀌는 경계를 변마다 찾아 원근을 보정한다. 경계가 충분하지 않으면 사진 전체를 유지한다.
