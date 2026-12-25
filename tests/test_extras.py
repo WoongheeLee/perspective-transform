@@ -22,14 +22,14 @@ def test_ml_robust_top_edge_for_rectification():
 
 def test_dl_training_step_on_rectified_page():
     torch = pytest.importorskip("torch")
-    transforms = pytest.importorskip("torchvision.transforms.functional")
     image = np.full((48, 64), 255, dtype=np.uint8)
     image[16:18, 8:56] = 0
     page = rectify(image, [(4, 3), (59, 3), (62, 44), (1, 44)])
-    batch = transforms.to_tensor(page).unsqueeze(0)
+    batch = torch.from_numpy(page).float()[None, None] / 255
 
     # One CPU step checks the image-to-tensor path and gradient propagation.
-    model = torch.nn.Conv2d(1, 1, 3, padding=1)
+    model = torch.nn.Conv2d(1, 1, 3, padding=1, bias=False)
+    torch.nn.init.zeros_(model.weight)
     optimizer = torch.optim.SGD(model.parameters(), lr=0.01)
     before = model.weight.detach().clone()
     loss = torch.nn.functional.binary_cross_entropy_with_logits(model(batch), 1 - batch)

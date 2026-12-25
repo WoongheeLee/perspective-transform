@@ -18,10 +18,12 @@ uv run --locked pytest -q
 | 실험 환경 | 명령 |
 |---|---|
 | scikit-learn | `uv sync --locked --extra ml` |
-| PyTorch와 torchvision | `uv sync --locked --extra dl` |
+| PyTorch | `uv sync --locked --extra dl` |
 | 두 환경 함께 | `uv sync --locked --all-extras` |
 
 `uv run --locked --all-extras pytest -q`로 두 환경을 함께 점검한다. 합성 문서로 scikit-learn의 RANSAC 경계 추정과 PyTorch의 CPU 학습 한 단계를 확인한다. 기본 환경에서는 설치하지 않은 패키지에 해당하는 테스트를 건너뛴다.
+
+OpenCV가 읽은 배열은 `torch.from_numpy`로 직접 전달한다. torchvision이 필요한 실험은 `uv run --extra dl --with torchvision python`처럼 해당 실행에만 추가할 수 있다.
 
 ### 원근 보정
 

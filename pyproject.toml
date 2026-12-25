@@ -10,7 +10,7 @@ dependencies = [
 
 [project.optional-dependencies]
 ml = ["scikit-learn>=1.5"]
-dl = ["torch>=2.6", "torchvision>=0.21"]
+dl = ["torch>=2.6"]
 
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.10"]
