@@ -67,6 +67,10 @@ Python에서 `detect_curl(image)`는 경계 근거가 부족하면 `None`을 반
 uv run --locked python -m perspective_transform data/page.jpg outputs/lines.png --dewarp
 ```
 
+### 흑백과 그림자 완화
+
+`--scan`은 보정한 사진을 흑백으로 바꾸고 주변 종이의 밝기를 추정해 그림자를 줄인다. Python에서는 `scan(image)`에 OpenCV의 BGR 또는 회색조 배열을 전달한다. 연필이나 옅은 획은 원본과 비교한다. 색상에 의미가 있는 차트에서는 이 옵션을 끈다.
+
 로컬 문서는 `data/`, 결과는 `outputs/`, 모델 가중치는 `checkpoints/`에 둔다. 세 디렉터리는 Git 추적에서 제외한다.
 
 ## 겹쳐서 말린 종이

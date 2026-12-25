@@ -9,6 +9,7 @@ import numpy as np
 
 from .curl import detect_curl
 from .geometry import rectify
+from .scan import scan
 
 
 def main() -> None:
@@ -17,6 +18,9 @@ def main() -> None:
     )
     parser.add_argument("photo", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument(
+        "--scan", action="store_true", help="Reduce shadows and save in grayscale"
+    )
     parser.add_argument(
         "--rotate",
         type=int,
@@ -69,6 +73,8 @@ def main() -> None:
                 photo = curl.apply(photo, args.curl)
         corners = np.reshape(args.corners, (4, 2)) if args.corners else None
         result = rectify(photo, corners, dewarp=args.dewarp)
+        if args.scan:
+            result = scan(result)
         ok, png = cv2.imencode(".png", result)
         if not ok:
             parser.error("Cannot encode PNG")
