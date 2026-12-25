@@ -1,0 +1,21 @@
+# Python and uv
+.venv/
+.uv-cache/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+build/
+dist/
+
+# Local documents, experiment results and model weights
+/data/
+/outputs/
+/checkpoints/
+/runs/
+*.pt
+*.pth
+*.onnx
+*.safetensors

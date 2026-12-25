@@ -2,6 +2,39 @@
 
 `index.html`을 브라우저에서 열고 사진 한 장을 끌어 놓는다. 사진을 불러오면 종이 가장자리와 글줄, 휘어진 세로선을 찾는다. 계산과 저장은 브라우저 안에서 이뤄진다. 기본 기능은 오프라인에서도 동작한다. 인터넷에 연결하면 기존 모서리 감지에 사용하는 OpenCV.js를 docs.opencv.org에서 받아 로컬 감지가 실패한 경우에 활용한다.
 
+## Python 연구 환경
+
+브라우저 도구는 그대로 사용할 수 있다. Python에서는 네 모서리를 지정해 원근만 보정한 결과를 비교 기준으로 삼는다. 자동 모서리 감지, 말림 및 글줄 보정은 현재 브라우저에서 제공한다.
+
+리포 루트에서 [uv](https://docs.astral.sh/uv/)로 실행한다. `.python-version`은 Python 3.12를 지정하고 `uv.lock`은 패키지 버전을 고정한다.
+
+```sh
+uv sync --locked
+uv run --locked pytest -q
+```
+
+기본 환경에는 NumPy와 OpenCV, 개발용 pytest와 Ruff가 들어간다. 실험에 필요한 패키지는 아래에서 한 가지 명령을 골라 설치한다.
+
+| 실험 환경 | 명령 |
+|---|---|
+| scikit-learn | `uv sync --locked --extra ml` |
+| PyTorch와 torchvision | `uv sync --locked --extra dl` |
+| 두 환경 함께 | `uv sync --locked --all-extras` |
+
+`uv run --locked --all-extras pytest -q`로 두 환경을 함께 점검한다. 합성 문서로 scikit-learn의 RANSAC 경계 추정과 PyTorch의 CPU 학습 한 단계를 확인한다. 기본 환경에서는 설치하지 않은 패키지에 해당하는 테스트를 건너뛴다.
+
+### 원근 보정
+
+사진을 `data/`에 두고 왼쪽 위, 오른쪽 위, 오른쪽 아래, 왼쪽 아래 순서로 네 점의 `x y` 픽셀 좌표를 준다. 원점은 이미지 왼쪽 위 (0, 0)이다. 아래 좌표는 예시이므로 사진에 맞게 바꾼다.
+
+```sh
+uv run --locked python -m perspective_transform data/page.jpg outputs/page.png --corners 80 54 546 77 610 869 7 869
+```
+
+출력은 새 PNG 파일로 저장하며 기존 파일은 덮어쓰지 않는다. Python에서는 `from perspective_transform import rectify`로 불러와 `rectify(image, corners)`를 호출한다. 입력은 NumPy 이미지 배열과 (4, 2) 형태의 좌표다. 브라우저의 원본 비율 모드처럼 마주 보는 두 변 중 긴 쪽을 기준으로 출력 크기를 정한다. 픽셀 보간 방식에 따라 색상 값에는 작은 차이가 생길 수 있다.
+
+로컬 문서는 `data/`, 결과는 `outputs/`, 모델 가중치는 `checkpoints/`에 둔다. 세 디렉터리는 Git 추적에서 제외한다.
+
 ## 겹쳐서 말린 종이
 
 사진의 왼쪽 위가 말렸을 때 **종이 말림**을 먼저 연다. 다른 모서리는 **모서리** 탭에서 회전해 왼쪽 위로 가져온다. 바깥 배경이 어둡고 다른 장이 겹친 사진에서 잘 작동한다. 일반적인 접힌 자국이나 종이 한가운데의 구김은 이 기능으로 정확히 추정하기 어렵다.
