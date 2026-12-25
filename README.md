@@ -71,6 +71,14 @@ uv run --locked python -m perspective_transform data/page.jpg outputs/lines.png 
 
 `--scan`은 보정한 사진을 흑백으로 바꾸고 주변 종이의 밝기를 추정해 그림자를 줄인다. Python에서는 `scan(image)`에 OpenCV의 BGR 또는 회색조 배열을 전달한다. 연필이나 옅은 획은 원본과 비교한다. 색상에 의미가 있는 차트에서는 이 옵션을 끈다.
 
+### A4 PNG 저장
+
+`--a4 portrait`는 세로, `--a4 landscape`는 가로다. 내용의 비율을 유지하며 사방에 최소 5 mm를 남긴다. 300 dpi PNG를 저장하고 인쇄 작업은 보내지 않는다. 옵션을 생략하면 원근 보정 결과의 크기를 유지한다.
+
+```sh
+uv run --locked python -m perspective_transform data/page.jpg outputs/a4.png --dewarp --scan --a4 portrait
+```
+
 로컬 문서는 `data/`, 결과는 `outputs/`, 모델 가중치는 `checkpoints/`에 둔다. 세 디렉터리는 Git 추적에서 제외한다.
 
 ## 겹쳐서 말린 종이

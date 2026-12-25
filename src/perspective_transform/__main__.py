@@ -9,6 +9,7 @@ import numpy as np
 
 from .curl import detect_curl
 from .geometry import rectify
+from .output import encode_png
 from .scan import scan
 
 
@@ -18,6 +19,9 @@ def main() -> None:
     )
     parser.add_argument("photo", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument(
+        "--a4", choices=("portrait", "landscape"), help="Fit on A4 at 300 dpi"
+    )
     parser.add_argument(
         "--scan", action="store_true", help="Reduce shadows and save in grayscale"
     )
@@ -75,9 +79,7 @@ def main() -> None:
         result = rectify(photo, corners, dewarp=args.dewarp)
         if args.scan:
             result = scan(result)
-        ok, png = cv2.imencode(".png", result)
-        if not ok:
-            parser.error("Cannot encode PNG")
+        png = encode_png(result, args.a4)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         with args.output.open("xb") as stream:
             stream.write(png)
